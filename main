@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Tile Capture-The-Flag — Demo</title>
+<style>
+:root{--bg:#0e0f14;--panel:#111217;--accent:#7bd389;--muted:#9aa0a6}
+*{box-sizing:border-box;font-family:Inter,Segoe UI,Roboto,system-ui}
+html,body,#app{height:100%;margin:0;background:linear-gradient(180deg,#08101a, #071827);color:#dce6e9}
+#app{display:grid;grid-template-rows:1fr auto;gap:12px;padding:18px}
+.header{display:flex;justify-content:space-between;align-items:center}
+.card{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));padding:12px;border-radius:12px;box-shadow:0 6px 18px rgba(2,6,10,0.6)}
+.title{font-size:20px;font-weight:700}
+.controls{display:flex;gap:10px;align-items:center}
+.btn{background:transparent;border:1px solid rgba(255,255,255,0.06);padding:8px 12px;border-radius:10px;color:inherit;cursor:pointer}
+.btn.primary{background:var(--accent);color:#05221a;border:0}
+.layout{display:flex;gap:12px}
+.sidebar{width:360px}
+.main{flex:1;display:flex;flex-direction:column;gap:12px}
+.menu-canvas{height:160px;border-radius:10px;overflow:hidden}
+.grid-wrap{display:flex;gap:12px}
+#gameCanvas{background:#0b1220;border-radius:12px;padding:12px}
+#grid{width:640px;height:640px;background:#02121d;border-radius:12px;display:grid;grid-template-columns:repeat(16,1fr);grid-template-rows:repeat(16,1fr);gap:2px;padding:8px}
+.tile{background:linear-gradient(180deg,#0b1520,#07111a);border-radius:6px;position:relative;cursor:pointer}
+.tile.barrier{background:linear-gradient(180deg,#5a3d3d,#6a4646)}
+.tile.flag{box-shadow:0 0 10px 2px rgba(255,215,0,0.25)}
+.tile .unit{position:absolute;inset:6px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-weight:700}
+.unit.player{background:#3fe8c6;color:#00332a}
+.unit.ai{background:#ff7b7b;color:#3b0000}
+.tile.highlight{outline:3px solid rgba(123,211,137,0.25)}
+.meta{display:flex;justify-content:space-between;align-items:center}
+.small{font-size:13px;color:var(--muted)}
+.badge-box{position:fixed;left:50%;top:16%;transform:translateX(-50%);background:linear-gradient(180deg,#fff,#dfe);padding:16px;border-radius:12px;box-shadow:0 12px 36px rgba(0,0,0,0.6);display:flex;align-items:center;gap:12px;opacity:0;pointer-events:none}
+.badge-box.show{animation:badgeIn .5s ease forwards, badgeOut .5s ease 2.5s forwards}
+@keyframes badgeIn{from{opacity:0;transform:translate(-50%, -10px) scale(.9)}to{opacity:1;transform:translate(-50%,0) scale(1)}}
+@keyframes badgeOut{to{opacity:0;transform:translate(-50%,-10px) scale(.8)}}
+.level-editor{display:grid;grid-template-columns:1fr 220px;gap:12px}
+.editor-grid{width:640px;height:640px;background:#06141d;border-radius:10px;padding:8px;display:grid;grid-template-columns:repeat(16,1fr);grid-template-rows:repeat(16,1fr);gap:2px}
+.legend{display:flex;flex-direction:column;gap:8px}
+.smallbtn{padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:transparent}
+.footer{display:flex;justify-content:space-between;align-items:center;padding:8px}
+.mode-list{display:flex;gap:6px;flex-wrap:wrap}
+.status{font-size:13px}
+/* responsive */
+@media(max-width:1100px){#grid,#editor-grid{width:480px;height:480px;grid-template-columns:repeat(12,1fr);grid-template-rows:repeat(12,1fr)}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="header card">
+    <div><div class="title">Tile Capture The Flag</div><div class="small">Turn-based, tile movement (8 neighbors), flag = instant win</div></div>
+    <div class="controls">
+      <button class="btn" id="btnMainMenu">Main Menu</button>
+      <button class="btn" id="btnCreate">Create Level</button>
+      <button class="btn primary" id="btnStartSP">Quick Singleplayer</button>
+    </div>
+  </div>
+  <div class="layout">
+    <div class="sidebar card">
+      <div class="small">Menu Preview</div>
+      <div class="menu-canvas" id="menuCanvas"></div>
+      <hr />
+      <div class="small">Modes</div>
+      <div class="mode-list">
+        <button class="smallbtn" data-mode="1v1">1v1</button>
+        <button class="smallbtn" data-mode="2v2">2v2</button>
+        <button class="smallbtn" data-mode="4v4">4v4</button>
+        <button class="smallbtn" data-mode="2vai">2VAI</button>
+        <button class="smallbtn" data-mode="4vai">4VAI</button>
+      </div>
+      <hr />
+      <div class="small">AI Difficulty</div>
+      <select id="aiDifficulty" style="width:100%;margin-top:8px;padding:8px;border-radius:8px;background:transparent;color:inherit">
+        <option>Easy</option>
+        <option selected>Medium</option>
+        <option>Hard</option>
+      </select>
+      <div style="margin-top:10px" class="small">Matchmaking (works across browser tabs using BroadcastChannel)</div>
+      <button class="btn" id="btnMatch">Matchmaking</button>
+      <div style="margin-top:8px" id="matchStatus" class="small"></div>
+      <hr />
+      <div class="small">Progress</div>
+      <div id="progress" class="small">Games won: 0 / Professional badge at 5</div>
+    </div>
+
+    <div class="main">
+      <div id="gameCanvas" class="card">
+        <div class="meta"><div><strong id="roundLabel">Round 1 / 5</strong> <span class="small" id="turnLabel">Player's Turn</span></div><div class="small" id="scoreLabel">Score P:0  AI:0</div></div>
+        <div id="grid"></div>
+      </div>
+
+      <div class="card level-editor" id="levelCreator" style="display:none">
+        <div>
+          <div class="small">Level Editor (click tiles to toggle barrier) — geometry-dash-like builder</div>
+          <div class="editor-grid" id="editorGrid"></div>
+        </div>
+        <div class="card legend">
+          <div><label>Map size: <select id="mapSize"><option value="12">12x12</option><option value="16" selected>16x16</option><option value="20">20x20</option></select></label></div>
+          <div><label>AI Count: <input id="editorAICount" type="number" min="0" max="8" value="1" style="width:80px;padding:6px" /></label></div>
+          <div><label>Players allowed: <input id="editorPlayers" type="number" min="1" max="8" value="1" style="width:80px;padding:6px" /></label></div>
+          <div><button class="smallbtn" id="saveLevel">Save Level</button></div>
+          <div class="small">Tip: click & drag to paint barriers. This editor is intentionally simple.</div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="footer card">
+    <div class="small">Built-in demo. Open multiple tabs and press Matchmaking to connect (same browser origin).</div>
+    <div class="small">© Demo</div>
+  </div>
+</div>
+
+<div id="badgeBox" class="badge-box"><div style="width:48px;height:48px;border-radius:10px;background:gold;display:flex;align-items:center;justify-content:center">🏆</div><div><strong id="badgeTitle">Professional</strong><div class="small">You've earned a badge!</div></div></div>
+
+<script>
+/* -------------------- Game data & utilities -------------------- */
+const DEFAULT_MAP = {cols:16,rows:16};
+let state = {
+  cols: DEFAULT_MAP.cols, rows: DEFAULT_MAP.rows,
+  grid: [],
+  units: [],
+  flag: null,
+  turn: 'player',
+  round:1, maxRounds:5,
+  score:{player:0,ai:0},
+  gamesWon:0,
+  difficulty:'Medium',
+  mode:'1v1',
+  badgeUnlocked:false,
+  adaptingUnlocked:false,
+  heatmap: {}, // for adapting AI
+};
+
+function idx(x,y){return y*state.cols + x}
+function inBounds(x,y){return x>=0 && x<state.cols && y>=0 && y<state.rows}
+function neighbors8(x,y){const out=[];for(let dy=-1;dy<=1;dy++){for(let dx=-1;dx<=1;dx++){if(dx===0&&dy===0) continue; const nx=x+dx, ny=y+dy; if(inBounds(nx,ny)) out.push({x:nx,y:ny});}} return out}
+function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
+
+/* -------------------- DOM helpers -------------------- */
+const gridEl = document.getElementById('grid');
+const editorGridEl = document.getElementById('editorGrid');
+const roundLabel = document.getElementById('roundLabel');
+const turnLabel = document.getElementById('turnLabel');
+const scoreLabel = document.getElementById('scoreLabel');
+const progressEl = document.getElementById('progress');
+const badgeBox = document.getElementById('badgeBox');
+
+/* -------------------- Init / render -------------------- */
+function createGrid(cols,rows){state.cols=cols;state.rows=rows;state.grid=Array(cols*rows).fill(0);state.units=[];state.flag=null;state.heatmap={};}
+
+function spawnUnits(mode){state.units=[];
+  // always ensure player present
+  state.units.push({id:'p1',team:'player',x:0,y:0});
+  if(mode==='1v1') state.units.push({id:'a1',team:'ai',x:state.cols-1,y:state.rows-1});
+  if(mode==='2v2'){state.units.push({id:'p2',team:'player',x:0,y:state.rows-1});state.units.push({id:'a1',team:'ai',x:state.cols-1,y:0});state.units.push({id:'a2',team:'ai',x:state.cols-1,y:Math.floor(state.rows/2)});}
+  if(mode==='4v4'){for(let i=1;i<=3;i++) state.units.push({id:'p'+(i+1),team:'player',x:0,y:i}); for(let i=1;i<=4;i++) state.units.push({id:'a'+i,team:'ai',x:state.cols-1,y:i});}
+  if(mode==='2vai'){state.units.push({id:'a1',team:'ai',x:state.cols-1,y:0}); state.units.push({id:'a2',team:'ai',x:state.cols-1,y:state.rows-1});}
+  if(mode==='4vai'){for(let i=1;i<=4;i++) state.units.push({id:'a'+i,team:'ai',x:state.cols-1,y:i});}
+}
+
+function placeFlagRandom(){let tries=0; while(tries<1000){const fx=Math.floor(Math.random()*state.cols), fy=Math.floor(Math.random()*state.rows); // avoid tiles with barriers or occupied
+  const tile = state.grid[idx(fx,fy)]; if(tile===1) {tries++;continue} const occ = state.units.some(u=>u.x===fx&&u.y===fy); if(occ){tries++;continue} state.flag={x:fx,y:fy}; return;} state.flag={x:Math.floor(state.cols/2),y:Math.floor(state.rows/2)} }
+
+function render(){gridEl.style.gridTemplateColumns = `repeat(${state.cols},1fr)`;gridEl.style.gridTemplateRows = `repeat(${state.rows},1fr)`;gridEl.innerHTML='';
+  for(let y=0;y<state.rows;y++) for(let x=0;x<state.cols;x++){
+    const t = document.createElement('div'); t.className='tile'; t.dataset.x=x; t.dataset.y=y; t.dataset.i=idx(x,y);
+    if(state.grid[idx(x,y)]===1) t.classList.add('barrier');
+    if(state.flag && state.flag.x===x && state.flag.y===y) t.classList.add('flag');
+    // unit layer
+    const u = state.units.find(u=>u.x===x && u.y===y);
+    if(u){ const el = document.createElement('div'); el.className='unit '+(u.team==='player'?'player':'ai'); el.textContent = u.team==='player' ? 'P' : 'A'; t.appendChild(el);} 
+    // highlight moveable tiles around first player unit
+    const player = state.units.find(u=>u.team==='player');
+    if(player){ const can = neighbors8(player.x, player.y); if(can.some(c=>c.x===x&&c.y===y)) t.classList.add('highlight'); }
+
+    t.addEventListener('click',(e)=>onTileClick(x,y));
+    gridEl.appendChild(t);
+  }
+  updateUI();
+}
+
+function updateUI(){roundLabel.textContent = `Round ${state.round} / ${state.maxRounds}`; turnLabel.textContent = state.turn==='player' ? "Player's Turn" : "AI's Turn"; scoreLabel.textContent = `Score P:${state.score.player}  AI:${state.score.ai}`; progressEl.textContent = `Games won: ${state.gamesWon} / Professional badge at 5`}
+
+/* -------------------- Input & turns -------------------- */
+function onTileClick(x,y){if(state.turn!=='player') return; const player = state.units.find(u=>u.team==='player'); const moves = neighbors8(player.x,player.y);
+  if(!moves.some(m=>m.x===x&&m.y===y)) return; if(state.grid[idx(x,y)]===1) return; // blocked
+  // move player
+  player.x=x;player.y=y; recordHeat(player.x,player.y);
+  // check flag
+  if(state.flag && player.x===state.flag.x && player.y===state.flag.y){playerWin();return}
+  // switch to AI
+  state.turn='ai'; render(); setTimeout(aiTurn, 300);
+}
+
+function playerWin(){state.score.player++; alertRoundWin('player');}
+function aiWin(){state.score.ai++; alertRoundWin('ai');}
+
+function alertRoundWin(team){ // end of round
+  // quick flash
+  setTimeout(()=>{
+    if(state.round < state.maxRounds){ state.round++; state.turn='player'; resetRound(); }
+    else{ // end of game
+      const playerWon = state.score.player > state.score.ai;
+      if(playerWon) state.gamesWon++;
+      // award badge
+      if(state.gamesWon>=5 && !state.badgeUnlocked){grantBadge('Professional')}
+      // if awarded adapting, enable mode
+      if(state.badgeUnlocked) state.adaptingUnlocked = true;
+      // reset
+      state.round=1; state.score={player:0,ai:0}; state.turn='player'; resetRound();
+    }
+    render();
+  },400);
+}
+
+function resetRound(){ // reposition units to defaults for the map
+  spawnUnits(state.mode);
+  // randomize player starting pos and ai
+  const p = state.units.find(u=>u.team==='player'); p.x=0;p.y=0; const ais=state.units.filter(u=>u.team==='ai'); ais.forEach((a,i)=>{a.x=state.cols-1; a.y=Math.floor((i*(state.rows-1))/Math.max(1,ais.length-1))});
+  placeFlagRandom(); render();
+}
+
+/* -------------------- AI logic -------------------- */
+function aiTurn(){ // each AI moves once
+  const ais = state.units.filter(u=>u.team==='ai');
+  ais.forEach(a=>{
+    // compute legal moves
+    const moves = neighbors8(a.x,a.y).filter(n=>state.grid[idx(n.x,n.y)]===0);
+    if(moves.length===0) return; // stuck
+    let choice = moves[0];
+    // if Adapting difficulty -> use heatmap and barrier aware pathing
+    if(state.difficulty==='Adapting' || state.difficulty==='Hard'){
+      // choose move minimizing weighted distance to flag and considering player heat
+      const player = state.units.find(u=>u.team==='player');
+      let best=Infinity; moves.forEach(m=>{
+        const d = dist(m, state.flag);
+        let score = d;
+        // if adapting, penalize moves further from likely player approach
+        const heat = state.heatmap[`${m.x},${m.y}`]||0;
+        if(state.difficulty==='Adapting') score -= heat*2; // go to high-heat tiles to intercept
+        // avoid being adjacent to barrier? (simple)
+        const blockedNeighbors = neighbors8(m.x,m.y).filter(n=>state.grid[idx(n.x,n.y)]===1).length;
+        score += blockedNeighbors*0.4;
+        if(score<best){best=score; choice=m}
+      });
+    } else { // Medium/Easy
+      // greedily move toward flag
+      moves.sort((a,b)=>dist(a,state.flag)-dist(b,state.flag)); choice=moves[0];
+      if(state.difficulty==='Easy'){ // randomize a bit
+        if(Math.random()<0.3) choice = moves[Math.floor(Math.random()*moves.length)];
+      }
+    }
+    a.x=choice.x; a.y=choice.y;
+    // check collision with player flag
+    const player = state.units.find(u=>u.team==='player'); if(a.x===state.flag.x && a.y===state.flag.y){aiWin();}
+    if(a.x===player.x && a.y===player.y){ /* bump? For now nothing special */ }
+  });
+  // back to player
+  state.turn='player'; render();
+}
+
+/* -------------------- Heatmap for adapting AI -------------------- */
+function recordHeat(x,y){const k=`${x},${y}`;state.heatmap[k]=(state.heatmap[k]||0)+1; // decay over time
+  // decay some values
+  for(const key in state.heatmap){state.heatmap[key] *= 0.98; if(state.heatmap[key]<0.01) delete state.heatmap[key];}
+}
+
+/* -------------------- Badge system -------------------- */
+function grantBadge(name){state.badgeUnlocked=true; badgeBox.querySelector('#badgeTitle').textContent=name; badgeBox.classList.add('show'); setTimeout(()=>badgeBox.classList.remove('show'),3200)}
+
+/* -------------------- Level editor -------------------- */
+let editorMouseDown=false;
+function setupEditor(cols,rows){editorGridEl.innerHTML=''; editorGridEl.style.gridTemplateColumns = `repeat(${cols},1fr)`; editorGridEl.style.gridTemplateRows = `repeat(${rows},1fr)`;
+  for(let y=0;y<rows;y++) for(let x=0;x<cols;x++){ const t=document.createElement('div'); t.className='tile'; t.dataset.x=x; t.dataset.y=y; t.addEventListener('mousedown',e=>{editorMouseDown=true;toggleEditorTile(t)}); t.addEventListener('mouseover',e=>{ if(editorMouseDown) toggleEditorTile(t,true)}); t.addEventListener('mouseup',e=>editorMouseDown=false); editorGridEl.appendChild(t);} window.addEventListener('mouseup',()=>editorMouseDown=false);
+}
+function toggleEditorTile(tile,drag){ if(tile.classList.contains('barrier')){ if(!drag) tile.classList.remove('barrier'); } else tile.classList.add('barrier'); }
+
+/* -------------------- Main menu demo (two AIs infinite) -------------------- */
+function runMenuDemo(){const el=document.getElementById('menuCanvas');el.innerHTML=''; const canvas = document.createElement('canvas'); canvas.width=600; canvas.height=160; el.appendChild(canvas); const ctx = canvas.getContext('2d'); let t=0; const bots=[{x:80,y:80,dir:Math.random()*Math.PI*2},{x:520,y:80,dir:Math.random()*Math.PI*2}]; function loop(){t+=0.02; ctx.clearRect(0,0,canvas.width,canvas.height); ctx.fillStyle='#06131a'; ctx.fillRect(0,0,canvas.width,canvas.height); bots.forEach(b=>{b.x += Math.cos(b.dir)*1.2; b.y += Math.sin(b.dir)*1.2; if(Math.random()<0.02) b.dir += (Math.random()-0.5); if(b.x<20||b.x>580) b.dir=Math.PI-b.dir; if(b.y<20||b.y>140) b.dir=-b.dir; ctx.fillStyle='#ff7b7b'; ctx.beginPath(); ctx.arc(b.x,b.y,10,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#3fe8c6'; ctx.beginPath(); ctx.arc(b.x+14,b.y-14,6,0,Math.PI*2); ctx.fill();}); requestAnimationFrame(loop);} loop(); }
+
+/* -------------------- Matchmaking using BroadcastChannel -------------------- */
+const bc = new BroadcastChannel('ctf_match');
+let matchWaiting = false;let matchRoom=null; const matchStatus = document.getElementById('matchStatus');
+function startMatchmaking(){matchStatus.textContent='Searching...'; const id = Math.random().toString(36).slice(2,9); bc.postMessage({type:'join',id}); matchWaiting=true;}
+bc.onmessage = (ev)=>{
+  const data = ev.data; if(!data) return;
+  if(data.type==='join'){ // someone joined, reply with offer to pair
+    if(!matchWaiting){ // auto-pair both sides
+      bc.postMessage({type:'pair',with:data.id});
+    }
+  }
+  if(data.type==='pair'){ matchStatus.textContent = 'Paired with '+data.with+' — press Start to begin'; matchRoom = data.with; }
+}
+
+/* -------------------- Controls & wiring -------------------- */
+document.getElementById('btnMainMenu').addEventListener('click',()=>{document.getElementById('levelCreator').style.display='none'});
+document.getElementById('btnCreate').addEventListener('click',()=>{document.getElementById('levelCreator').style.display='grid'; setupEditor(state.cols,state.rows)});
+
+document.getElementById('btnStartSP').addEventListener('click',()=>{
+  state.difficulty = document.getElementById('aiDifficulty').value;
+  state.mode = '1v1'; createGrid(state.cols,state.rows); spawnUnits(state.mode); placeFlagRandom(); render();});
+
+document.getElementById('aiDifficulty').addEventListener('change',e=>{const v=e.target.value; if(v==='Adapting' && !state.adaptingUnlocked){alert('Adapting unlocked after earning the Professional badge.'); e.target.value='Medium';} else state.difficulty=v;});
+
+document.querySelectorAll('.smallbtn').forEach(b=>b.addEventListener('click',e=>{state.mode=b.dataset.mode; alert('Mode set to '+state.mode); }));
+
+document.getElementById('mapSize').addEventListener('change',e=>{const s=parseInt(e.target.value); setupEditor(s,s);});
+
+document.getElementById('saveLevel').addEventListener('click',()=>{ // copy editor into state.grid
+  // simple mapping
+  const cols = parseInt(document.getElementById('mapSize').value); createGrid(cols,cols);
+  // read tiles
+  const tiles = editorGridEl.querySelectorAll('.tile'); tiles.forEach(t=>{const x=parseInt(t.dataset.x), y=parseInt(t.dataset.y); if(t.classList.contains('barrier')) state.grid[idx(x,y)] = 1;});
+  state.mode = '1v1'; spawnUnits(state.mode); placeFlagRandom(); render(); document.getElementById('levelCreator').style.display='none';
+});
+
+document.getElementById('btnMatch').addEventListener('click',()=>{ startMatchmaking(); });
+
+// add Adapting mode option when unlocked
+function enableAdaptingOption(){ const sel = document.getElementById('aiDifficulty'); if([...sel.options].some(o=>o.value==='Adapting')) return; const opt = document.createElement('option'); opt.value='Adapting'; opt.textContent='Adapting'; sel.appendChild(opt); }
+
+// watch badgeUnlock to enable adapting
+const badgeObserver = new MutationObserver(()=>{ if(state.adaptingUnlocked) enableAdaptingOption(); }); badgeObserver.observe(badgeBox,{attributes:true,childList:true,subtree:true});
+
+// initialize
+createGrid(DEFAULT_MAP.cols,DEFAULT_MAP.rows); spawnUnits('1v1'); placeFlagRandom(); render(); runMenuDemo();
+
+// If adapting unlocked, change map size and add barriers automatically when toggled
+function enableAdaptingScenario(){ if(!state.adaptingUnlocked) return; state.difficulty='Adapting'; createGrid(20,20); // bigger
+ // scatter barriers
+ for(let i=0;i<state.cols*state.rows*0.12;i++){ const x=Math.floor(Math.random()*state.cols); const y=Math.floor(Math.random()*state.rows); if(Math.random()<0.8) state.grid[idx(x,y)]=1; }
+ spawnUnits('1v1'); placeFlagRandom(); render();}
+
+// add a simple keyboard shortcut to toggle adapting scenario for testing
+window.addEventListener('keydown',e=>{ if(e.key==='a' && state.adaptingUnlocked){ enableAdaptingScenario(); }});
+
+</script>
+</body>
+</html>
